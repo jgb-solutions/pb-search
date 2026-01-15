@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Search MP3Pam</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+      background: #f5f5f7;
+      min-height: 100vh;
+      padding: 40px 20px;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    h1 {
+      text-align: center;
+      color: #1d1d1f;
+      font-size: 2.5rem;
+      font-weight: 600;
+      margin-bottom: 40px;
+    }
+
+    .search-container {
+      max-width: 600px;
+      margin: 0 auto 50px;
+    }
+
+    .search-input {
+      width: 100%;
+      padding: 16px 24px;
+      font-size: 1.1rem;
+      border: none;
+      border-radius: 12px;
+      background: white;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+      outline: none;
+      transition: box-shadow 0.3s ease;
+    }
+
+    .search-input:focus {
+      box-shadow: 0 4px 30px rgba(0, 0, 0, 0.12);
+    }
+
+    .search-input::placeholder {
+      color: #86868b;
+    }
+
+    .tracks-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 24px;
+    }
+
+    .track-card {
+      background: white;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
+      transition: transform 0.3s ease, box-shadow 0.3s ease;
+    }
+
+    .track-card:hover {
+      transform: translateY(-4px);
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.1);
+    }
+
+    .track-image {
+      width: 100%;
+      aspect-ratio: 1;
+      object-fit: cover;
+      background: #e5e5ea;
+    }
+
+    .track-info {
+      padding: 20px;
+    }
+
+    .track-title {
+      font-size: 1.1rem;
+      font-weight: 600;
+      color: #1d1d1f;
+      margin-bottom: 8px;
+      line-height: 1.4;
+    }
+
+    .track-id {
+      font-size: 0.85rem;
+      color: #86868b;
+      font-family: monospace;
+    }
+
+    .track-artist {
+      font-size: 0.9rem;
+      color: #6e6e73;
+      margin-top: 4px;
+    }
+
+    .no-results {
+      text-align: center;
+      color: #86868b;
+      font-size: 1.1rem;
+      padding: 60px 20px;
+    }
+
+    .loading {
+      text-align: center;
+      color: #86868b;
+      font-size: 1rem;
+      padding: 40px 20px;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h1>Search Tracks</h1>
+    <div class="search-container">
+      <input type="text" class="search-input" placeholder="Search for tracks..." id="searchInput" />
+    </div>
+    <div class="tracks-grid" id="tracksGrid"></div>
+  </div>
+
+  <script type="module">
+    import PocketBase from "https://cdn.jsdelivr.net/gh/pocketbase/js-sdk@master/dist/pocketbase.es.mjs"
+
+    const buildSearchFilter = (keys, term) => {
+      if (keys.length == 0) return
+
+      return '(' + (keys.map(key => `${key}~'${term.replace(/\s+/g, ' ')}'`).join(' || ')).trim() + ')'
+    }
+
+    const buildPbParams = (params = []) => params.join(',')
+
+    export const getImageUrl = ({
+      resource,
+      cdn,
+      width,
+      height
+    }) => {
+      const url = `https://files.mp3pam.jgb.solutions/${resource}`
+
+      return url
+    }
+
+
+    async function fetchTracks({ page = 1, first = 24, term = '', signal } = {}) {
+      const tracksResult = await pb.collection('tracks').getList(page, first, {
+        fields: buildPbParams([
+          'title',
+          'id',
+          'poster',
+          'imgBucket',
+          'expand.artist.stageName',
+          'expand.artist.id'
+        ]),
+        expand: 'artist',
+        sort: '-created',
+        filter: buildSearchFilter(['title', 'detail', 'lyrics'], term),
+        skipTotal: Boolean(term),
+        signal
+      })
+
+      return {
+        data: tracksResult.items.map(({ imgBucket, poster, expand, ...track }) => ({
+          ...track,
+          posterUrl: getImageUrl({ resource: poster }),
+          artist: expand.artist
+        })),
+        paginatorInfo: {
+          currentPage: page,
+          hasMorePages: tracksResult.totalItems > page * first,
+          total: tracksResult.totalItems
+        }
+      }
+    }
+
+    const pb = new PocketBase("https://poket.jgb.solutions")
+
+    const searchInput = document.getElementById('searchInput')
+    const tracksGrid = document.getElementById('tracksGrid')
+
+    let currentController = null
+
+    searchInput.addEventListener('input', async (e) => {
+      const query = e.target.value.trim()
+
+      if (currentController) {
+        currentController.abort()
+      }
+      currentController = new AbortController()
+
+      if (query.length === 0) {
+        tracksGrid.innerHTML = ''
+        return
+      }
+
+      tracksGrid.innerHTML = '<div class="loading">Searching...</div>'
+
+      try {
+        const tracks = await fetchTracks({ term: query, signal: currentController.signal })
+        renderTracks(tracks.data)
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          console.error('Search error:', err)
+          tracksGrid.innerHTML = '<div class="no-results">Error searching tracks</div>'
+        }
+      }
+    })
+
+    function renderTracks(tracks) {
+      if (tracks.length === 0) {
+        tracksGrid.innerHTML = '<div class="no-results">No tracks found</div>'
+        return
+      }
+
+      tracksGrid.innerHTML = tracks.map(track => `
+        <div class="track-card">
+          <img class="track-image" src="${track.posterUrl || 'https://placehold.co/400x400/e5e5ea/86868b?text=No+Image'}" alt="${track.title}" />
+          <div class="track-info">
+            <div class="track-title">${track.title}</div>
+            ${track.artist ? `<div class="track-artist">${track.artist.stageName || track.artist}</div>` : ''}
+            <div class="track-id">ID: ${track.id}</div>
+          </div>
+        </div>
+      `).join('')
+    }
+  </script>
+</body>
+
+</html>
